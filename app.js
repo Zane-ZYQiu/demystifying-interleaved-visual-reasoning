@@ -1,429 +1,391 @@
-// Interactive visualizations for Demystifying Interleaved Visual Reasoning
+/* Demystifying Interleaved Visual Reasoning — pure HTML heatmaps, tables & controls */
 (function () {
-  const D = window.SITE_DATA;
+  "use strict";
+  var D = window.SITE_DATA;
   if (!D) return;
 
-  const BLUE = [44, 92, 166];
-  const ORANGE = [191, 90, 30];
-  const DAGGER = new Set(D.daggerBenches || []);
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-  function cellStyle(v, scale) {
-    if (v === null || v === undefined) return "";
-    const a = 0.1 + 0.8 * Math.min(Math.abs(v) / scale, 1.0);
-    const [r, g, b] = v >= 0 ? BLUE : ORANGE;
-    const fg = a > 0.55 ? "#FFFFFF" : "var(--ink)";
-    return `background:rgba(${r},${g},${b},${a.toFixed(2)});color:${fg}`;
+  /* ---------- Diverging color scale (exact formula from scripts/report/heat.py) */
+  var BLUE = [44, 92, 166], ORANGE = [191, 90, 30];
+  function cellStyle(d, scale) {
+    if (d === null || d === undefined || isNaN(d)) return "";
+    var a = 0.10 + 0.80 * Math.min(Math.abs(d) / scale, 1.0);
+    var rgb = d >= 0 ? BLUE : ORANGE;
+    var fg = a > 0.54 ? "#ffffff" : "var(--ink)";
+    return "background:rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + a.toFixed(2) + ");color:" + fg;
   }
 
-  function fmtDelta(v, nd = 0) {
-    if (v === null || v === undefined) return "·";
-    const s = (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(nd);
-    return (s === "+0" || s === "−0" || s === "+0.0" || s === "−0.0") ? "0" : s;
+  function fmtSigned(v, nd) {
+    var d = nd === undefined ? 1 : nd;
+    var r = Number(v).toFixed(d);
+    if (r === "0" || r === "-0" || r === "0.0" || r === "-0.0") {
+      return d === 0 ? "0" : (v >= 0 ? "+0.0" : "\u22120.0");
+    }
+    return (v >= 0 ? "+" : "\u2212") + Math.abs(Number(v)).toFixed(d);
   }
 
-  function legendHTML(scale, lo, hi) {
-    return `<div class="hm-legend">
-      <span class="hm-sw" style="${cellStyle(-scale, scale)}"></span><span>${lo}</span>
-      <span class="hm-sw" style="${cellStyle(-scale / 3, scale)}"></span>
-      <span class="hm-sw" style="background:var(--paper2)"></span>
-      <span class="hm-sw" style="${cellStyle(scale / 3, scale)}"></span>
-      <span class="hm-sw" style="${cellStyle(scale, scale)}"></span><span>${hi}</span>
-    </div>`;
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  // Tooltip controller
-  const tip = document.getElementById("tooltip");
-  function bindTooltips(container) {
-    container.querySelectorAll("[data-tt-title]").forEach((el) => {
-      el.addEventListener("mouseenter", (e) => {
-        tip.innerHTML = `<div class="tt-title">${el.dataset.ttTitle}</div>` +
-          `<div class="tt-val">${el.dataset.ttVal}</div>` +
-          (el.dataset.ttSub ? `<div class="tt-sub">${el.dataset.ttSub}</div>` : "");
-        tip.classList.add("show");
-        moveTip(e);
-      });
-      el.addEventListener("mousemove", moveTip);
-      el.addEventListener("mouseleave", () => tip.classList.remove("show"));
-    });
-  }
-  function moveTip(e) {
-    const pad = 14;
-    let x = e.clientX + pad;
-    let y = e.clientY + pad;
-    const w = tip.offsetWidth || 240;
-    const h = tip.offsetHeight || 70;
-    if (x + w > window.innerWidth - 12) x = e.clientX - w - pad;
-    if (y + h > window.innerHeight - 12) y = e.clientY - h - pad;
-    tip.style.left = x + "px";
-    tip.style.top = y + "px";
-  }
+  /* ---------- Render color keys */
+  $$("[data-hmkey]").forEach(function (el) {
+    var sc = Number(el.getAttribute("data-hmkey")) || 25;
+    var lo = el.getAttribute("data-lo") || "Lower";
+    var hi = el.getAttribute("data-hi") || "Higher";
+    el.innerHTML =
+      '<span class="sw" style="' + cellStyle(-sc, sc) + '"></span>' +
+      '<span class="klab">' + esc(lo) + '</span>' +
+      '<span class="sw" style="' + cellStyle(-sc / 3, sc) + '"></span>' +
+      '<span class="sw" style="background:var(--hm-ref)"></span>' +
+      '<span class="sw" style="' + cellStyle(sc / 3, sc) + '"></span>' +
+      '<span class="sw" style="' + cellStyle(sc, sc) + '"></span>' +
+      '<span class="klab">' + esc(hi) + '</span>';
+  });
 
-  // Render 30-subset benchmark taxonomy cards
-  function renderBenchmarkGrid() {
-    const el = document.getElementById("bench-taxonomy");
-    if (!el) return;
-    el.innerHTML = D.categories.map((cat) => `
-      <div class="bench-cat">
-        <div class="bench-cat-title">
-          <span>${cat.label}</span>
-          <span class="bench-cat-count">${cat.benches.length}</span>
-        </div>
-        <div class="bench-pills">
-          ${cat.benches.map(([id, name]) => `<span class="bench-pill">${name}</span>`).join("")}
-        </div>
-      </div>
-    `).join("");
+  /* ---------- Setup: 6 categories x 30 benchmarks board */
+  var setupGrid = $("#setup-bench-grid");
+  if (setupGrid) {
+    setupGrid.innerHTML = D.categories.map(function (c) {
+      return '<div class="bcat">' +
+        '<div class="bcat-hd"><b>' + esc(c.label) + '</b><span>' + c.benches.length + '</span></div>' +
+        '<div class="bcat-list">' +
+          c.benches.map(function (b) { return '<span class="bchip">' + esc(b[1]) + '</span>'; }).join("") +
+        '</div></div>';
+    }).join("");
   }
 
-  // Generic 30-subset heatmap renderer
-  function renderHeat30(targetId, cfg, opts = {}) {
-    const el = document.getElementById(targetId);
-    if (!el) return;
-    const scale = opts.scale || 25;
-    const showDagger = !!opts.showDagger;
-    const lw = opts.lw || 215;
-    const cols = `${lw}px repeat(30, minmax(24px, 1fr)) 54px`;
+  /* ---------- Pure HTML 30-benchmark CSS-grid heatmap */
+  var daggerSet = {};
+  (D.daggerBenches || []).forEach(function (b) { daggerSet[b] = true; });
 
-    let html = `<div class="hm-scroll"><div class="hm" style="grid-template-columns:${cols}">`;
+  function renderHeat30(el, rows, opts) {
+    opts = opts || {};
+    var scale = opts.scale || 25;
+    var lw = opts.lw || 176;
+    var useDagger = !!opts.dagger;
+    var cols = lw + "px " + Array(31).join("minmax(0,1fr) ") + "52px";
+    var h = ['<div class="hm hm30" style="grid-template-columns:' + cols + '">', '<div></div>'];
+
     // Category header row
-    html += `<div></div>`;
-    D.categories.forEach((cat, gi) => {
-      html += `<div class="cat${gi ? " gap" : ""}" style="grid-column:span ${cat.benches.length}">${cat.short}</div>`;
+    D.categories.forEach(function (cat, gi) {
+      h.push('<div class="cat' + (gi ? ' gap' : '') + '" style="grid-column:span ' + cat.benches.length + '">' + esc(cat.label) + '</div>');
     });
-    html += `<div class="cat gap">Avg</div>`;
+    h.push('<div class="cat gap">Mean</div>');
 
-    // Benchmark vertical column labels
-    html += `<div></div>`;
-    D.categories.forEach((cat, gi) => {
-      cat.benches.forEach(([id, name], bi) => {
-        const g = (gi && bi === 0) ? " gap" : "";
-        const label = (showDagger && DAGGER.has(id)) ? `${name} †` : name;
-        html += `<div class="cl v${g}">${label}</div>`;
+    // Vertical benchmark label row
+    h.push('<div></div>');
+    D.categories.forEach(function (cat, gi) {
+      cat.benches.forEach(function (b, j) {
+        var nm = b[1] + (useDagger && daggerSet[b[0]] ? " \u2020" : "");
+        h.push('<div class="cl v' + (gi && j === 0 ? ' gap' : '') + '">' + esc(nm) + '</div>');
       });
     });
-    html += `<div class="cl v gap">Macro Avg</div>`;
+    h.push('<div class="cl v gap">30 Benchmarks</div>');
 
     // Data rows
-    cfg.rows.forEach((row) => {
-      const sep = row.sep ? " sep" : "";
-      html += `<div class="rl${sep}">${row.label}</div>`;
-      const got = [];
-      D.categories.forEach((cat, gi) => {
-        cat.benches.forEach(([id, name], bi) => {
-          const g = (gi && bi === 0) ? " gap" : "";
-          const v = row.vals[id];
+    rows.forEach(function (row) {
+      var boldMap = {};
+      (row.bold || []).forEach(function (b) { boldMap[b] = true; });
+      var sp = row.sep ? " sep" : "";
+      h.push('<div class="rl' + sp + '">' + esc(row.label) + '</div>');
+      var got = [];
+      D.categories.forEach(function (cat, gi) {
+        cat.benches.forEach(function (b, j) {
+          var bid = b[0], bname = b[1];
+          var g = (gi && j === 0 ? " gap" : "") + sp + (boldMap[bid] ? " b" : "");
+          var v = row.vals ? row.vals[bid] : undefined;
           if (v === null || v === undefined) {
-            html += `<div class="c na${sep}${g}" data-tt-title="${name} (${cat.label})" data-tt-val="Pending / N/A" data-tt-sub="${row.label}">·</div>`;
+            h.push('<div class="c na' + g + '" data-tip="' + esc(row.label + " \u00b7 " + bname + ": evaluation in progress") + '">&middot;</div>');
             return;
           }
           got.push(v);
           if (row.kind === "abs") {
-            html += `<div class="c ref${sep}${g}" data-tt-title="${name} (${cat.label})" data-tt-val="${v.toFixed(1)}%" data-tt-sub="${row.label}">${Math.round(v)}</div>`;
+            h.push('<div class="c ref' + g + '" data-tip="' + esc(row.label + " \u00b7 " + bname + ": " + v.toFixed(1) + "%") + '">' + Math.round(v) + '</div>');
           } else {
-            const st = cellStyle(v, scale);
-            html += `<div class="c${sep}${g}" style="${st}" data-tt-title="${name} (${cat.label})" data-tt-val="${fmtDelta(v, 1)} pts" data-tt-sub="${row.label}">${fmtDelta(v, 0)}</div>`;
+            var tip = row.label + " \u00b7 " + bname + ": " + fmtSigned(v, 1) + " pts" + (boldMap[bid] ? " (p < 0.01)" : "");
+            h.push('<div class="c' + g + '" style="' + cellStyle(v, scale) + '" data-tip="' + esc(tip) + '">' + fmtSigned(v, 0) + '</div>');
           }
         });
       });
 
-      // Macro average column
+      // Mean cell
       if (got.length < 30) {
-        const m = got.length ? (got.reduce((a, b) => a + b, 0) / got.length).toFixed(1) : "—";
-        html += `<div class="c na gap${sep}" data-tt-title="Partial Coverage (${got.length}/30)" data-tt-val="Mean over ${got.length} subsets: ${m}" data-tt-sub="${row.label}">${got.length}</div>`;
+        var subMean = got.length ? (got.reduce(function (a, b) { return a + b; }, 0) / got.length) : 0;
+        var mTip = got.length + " / 30 benchmarks evaluated" + (got.length ? " (mean over " + got.length + ": " + (row.kind === "abs" ? subMean.toFixed(1) + "%" : fmtSigned(subMean, 1) + " pts") + ")" : "");
+        h.push('<div class="c na gap' + sp + '" data-tip="' + esc(mTip) + '">' + got.length + '</div>');
       } else {
-        const m = got.reduce((a, b) => a + b, 0) / got.length;
+        var m = got.reduce(function (a, b) { return a + b; }, 0) / 30;
         if (row.kind === "abs") {
-          html += `<div class="c ref b gap${sep}" data-tt-title="30-Subset Macro Average" data-tt-val="${m.toFixed(1)}%" data-tt-sub="${row.label}">${m.toFixed(1)}</div>`;
+          h.push('<div class="c ref b gap' + sp + '" data-tip="' + esc(row.label + " \u00b7 30-benchmark mean: " + m.toFixed(1) + "%") + '">' + m.toFixed(1) + '</div>');
         } else {
-          html += `<div class="c b gap${sep}" style="${cellStyle(m, scale)}" data-tt-title="30-Subset Macro Delta" data-tt-val="${fmtDelta(m, 1)} pts" data-tt-sub="${row.label}">${fmtDelta(m, 1)}</div>`;
+          h.push('<div class="c b gap' + sp + '" style="' + cellStyle(m, scale) + '" data-tip="' + esc(row.label + " \u00b7 30-benchmark mean: " + fmtSigned(m, 1) + " pts") + '">' + fmtSigned(m, 1) + '</div>');
         }
       }
     });
 
-    html += `</div></div>`;
-    html += `<div class="hm-footer">${legendHTML(scale, opts.lo || "Lower than ref", opts.hi || "Higher than ref")}` +
-      `<div style="font-size:0.78rem;color:var(--muted)">Hover any cell for exact decimal &amp; category</div></div>`;
-    if (cfg.note) {
-      html += `<p class="hm-note">${cfg.note}</p>`;
-    }
-    el.innerHTML = html;
-    bindTooltips(el);
+    h.push('</div>');
+    el.innerHTML = h.join("");
   }
 
-  // Stage 1 Tabs
-  function initStage1() {
-    const tabs = document.querySelectorAll("#stage1-tabs .tab-btn");
-    function show(key) {
-      tabs.forEach((t) => t.classList.toggle("active", t.dataset.key === key));
-      const cfg = D.stage1[key];
-      const titleEl = document.getElementById("stage1-title");
-      if (titleEl) titleEl.textContent = cfg.title;
-      renderHeat30("stage1-heatmap", cfg, {
-        scale: 25,
-        showDagger: key === "tm",
-        lw: key === "latent_all" ? 235 : 210,
-        lo: key === "latent_all" ? "Latent worse" : "Lower than standard",
-        hi: key === "latent_all" ? "Latent better" : "Higher than standard",
-      });
-    }
-    tabs.forEach((t) => t.addEventListener("click", () => show(t.dataset.key)));
-    show("tm");
+  /* ---------- Stage 1: ThinkMorph & SenseNova */
+  var hmTm = $("#hm-tm"), capTm = $("#cap-tm");
+  if (hmTm && D.stage1.tm) {
+    renderHeat30(hmTm, D.stage1.tm.rows, { lw: 152, dagger: true });
+    capTm.textContent = D.stage1.tm.caption;
   }
 
-  // Stage 1 Category Comparison Bar Chart (standard - direct)
-  function renderStage1CategoryBars() {
-    const el = document.getElementById("stage1-cat-bars");
-    if (!el) return;
-    const c = D.stage1CategoryCompare;
-    const maxVal = 26;
-    let html = `<div class="chart-rows">`;
-    c.categories.forEach((cat, i) => {
-      const tm = c.tm_std_vs_dir[i];
-      const sn = c.u1sft_std_vs_dir[i];
-      const tmW = Math.min(Math.abs(tm) / maxVal * 100, 100).toFixed(1);
-      const snW = Math.min(Math.abs(sn) / maxVal * 100, 100).toFixed(1);
-      html += `<div style="display:grid;grid-template-columns:108px 1fr;gap:12px;align-items:center;${i === c.categories.length - 1 ? "padding-top:8px;border-top:1px solid var(--rule);" : ""}">
-        <div class="clab" style="${i === c.categories.length - 1 ? "font-weight:800" : ""}">${cat}</div>
-        <div style="display:flex;flex-direction:column;gap:4px;">
-          <div style="display:grid;grid-template-columns:86px 1fr 54px;gap:8px;align-items:center;">
-            <span style="font-size:0.75rem;color:var(--muted);text-align:right">ThinkMorph</span>
-            <div class="div-track"><div class="dbar ${tm >= 0 ? "pos" : "neg"}" style="width:${tmW}%"></div></div>
-            <span class="cval" style="font-size:0.78rem">${fmtDelta(tm, 1)}</span>
-          </div>
-          <div style="display:grid;grid-template-columns:86px 1fr 54px;gap:8px;align-items:center;">
-            <span style="font-size:0.75rem;color:var(--muted);text-align:right">U1-SFT</span>
-            <div class="div-track"><div class="dbar ${sn >= 0 ? "pos" : "neg"}" style="width:${snW}%"></div></div>
-            <span class="cval" style="font-size:0.78rem">${fmtDelta(sn, 1)}</span>
-          </div>
-        </div>
-      </div>`;
+  var hmSn = $("#hm-sn"), capSn = $("#cap-sn");
+  function showSnModel(key) {
+    var m = D.stage1[key];
+    if (!m || !hmSn) return;
+    renderHeat30(hmSn, m.rows, { lw: 152, dagger: false });
+    capSn.textContent = m.caption;
+  }
+  showSnModel("u1sft");
+  $$("#sn-mode-tabs button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      $$("#sn-mode-tabs button").forEach(function (b) { b.classList.toggle("on", b === btn); });
+      showSnModel(btn.getAttribute("data-model"));
     });
-    html += `</div>`;
-    el.innerHTML = html;
-  }
+  });
 
-  // Stage 2 17-Condition Intervention Heatmap
-  function initStage2() {
-    const tabs = document.querySelectorAll("#stage2-tabs .tab-btn");
-    const target = document.getElementById("stage2-heatmap");
-    const titleEl = document.getElementById("stage2-title");
-    const labels = {
-      "ThinkMorph-7B": "ThinkMorph-7B — 17 Swap Interventions × 11 Benchmarks",
-      "U1-8B-MoT": "SenseNova U1-8B-MoT — 17 Swap Interventions × 11 Benchmarks",
-      "U1-8B-MoT-SFT": "SenseNova U1-SFT — 17 Swap Interventions + Same-Reader/Different-Drawer Control",
-      "U1-Interleaved": "SenseNova U1-Interleaved — 17 Swap Interventions × 11 Benchmarks",
-      "U1.5-8B-MoT": "SenseNova U1.5-8B-MoT — 17 Swap Interventions × 11 Benchmarks",
-    };
+  /* ---------- Stage 2: 17 swap conditions x 11 benchmarks */
+  var hmS2 = $("#hm-stage2"), capS2 = $("#cap-stage2"), titleS2 = $("#s2-title");
+  var S2_LABELS = {
+    "ThinkMorph-7B": "ThinkMorph-7B",
+    "U1-8B-MoT-SFT": "SenseNova U1-SFT",
+    "U1-8B-MoT": "SenseNova U1-8B-MoT",
+    "U1-Interleaved": "SenseNova U1-Interleaved",
+    "U1.5-8B-MoT": "SenseNova U1.5"
+  };
 
-    function show(mkey) {
-      tabs.forEach((t) => t.classList.toggle("active", t.dataset.key === mkey));
-      if (titleEl) titleEl.textContent = labels[mkey];
-      const rows = D.stage2[mkey];
-      const hasExtra = mkey === "U1-8B-MoT-SFT";
-      const allConds = D.stage2Groups.flatMap((g) => g.conds);
-      const groupStarts = new Set();
-      let idx = 0;
-      D.stage2Groups.forEach((g, gi) => {
-        if (gi > 0) groupStarts.add(idx);
-        idx += g.conds.length;
-      });
+  function renderStage2(modelKey) {
+    var rows = D.stage2[modelKey];
+    if (!rows || !hmS2) return;
+    var isTm = modelKey === "ThinkMorph-7B";
+    var hasExtra = modelKey === "U1-8B-MoT-SFT";
+    var flatConds = [];
+    var groupStarts = {};
+    D.stage2Groups.forEach(function (g, gi) {
+      if (gi > 0) groupStarts[flatConds.length] = true;
+      g.conds.forEach(function (c) { flatConds.push(c); });
+    });
 
-      const cols = `148px 48px repeat(${allConds.length}, minmax(40px, 1fr))` + (hasExtra ? " 66px" : "");
-      let html = `<div class="hm-scroll"><div class="hm hm-s2" style="grid-template-columns:${cols}">`;
-      // Group header row
-      html += `<div></div><div></div>`;
-      D.stage2Groups.forEach((g, gi) => {
-        html += `<div class="cat${gi ? " gap" : ""}" style="grid-column:span ${g.conds.length}">${g.label}</div>`;
-      });
-      if (hasExtra) html += `<div class="cat gap">Drawer</div>`;
+    var cols = "146px 46px " + Array(flatConds.length + 1).join("minmax(0,1fr) ") + (hasExtra ? "62px" : "");
+    var h = ['<div class="hm hm17" style="grid-template-columns:' + cols.trim() + '">', '<div></div>', '<div></div>'];
 
-      // Condition headers
-      html += `<div></div><div class="cl">gen</div>`;
-      allConds.forEach(([ck, clab], ci) => {
-        html += `<div class="cl${groupStarts.has(ci) ? " gap" : ""}">${clab}</div>`;
-      });
-      if (hasExtra) html += `<div class="cl gap">vs. U1</div>`;
+    D.stage2Groups.forEach(function (g, gi) {
+      h.push('<div class="cat' + (gi ? ' gap' : '') + '" style="grid-column:span ' + g.conds.length + '">' + esc(g.label) + '</div>');
+    });
+    if (hasExtra) h.push('<div class="cat gap">Drawer</div>');
 
-      // Rows
-      rows.forEach((r) => {
-        html += `<div class="rl">${r.label} <span style="color:var(--muted);font-weight:400;margin-left:4px;font-size:0.73rem">(${r.drawn})</span></div>`;
-        html += `<div class="c ref" data-tt-title="${r.label} — gen (own image)" data-tt-val="${r.gen.toFixed(1)}%" data-tt-sub="${r.drawn}/${r.total} items drew an image">${Math.round(r.gen)}</div>`;
-        allConds.forEach(([ck, clab], ci) => {
-          const [v, st] = r.conds[ck];
-          const g = groupStarts.has(ci) ? " gap" : "";
-          const bold = (mkey === "ThinkMorph-7B" && st >= 2) ? " b" : "";
-          const star = (mkey === "ThinkMorph-7B" ? (st === 1 ? "*" : "") : (st >= 1 ? "*" : ""));
-          const sigNote = st >= 2 ? "Bonferroni-significant (paired McNemar)" : (st === 1 ? "p < 0.05 (paired McNemar)" : "not significant");
-          html += `<div class="c${bold}${g}" style="${cellStyle(v, 25)}" data-tt-title="${r.label} · ${clab}" data-tt-val="${fmtDelta(v, 1)} pts vs. gen (${r.gen.toFixed(1)}%)" data-tt-sub="${r.drawn}/${r.total} drawn · ${sigNote}">${fmtDelta(v, 1)}${star}</div>`;
-        });
-        if (hasExtra) {
-          const dv = r.diff_drawer;
-          html += `<div class="c gap" style="${cellStyle(dv, 25)}" data-tt-title="Same Reader, Different Drawer (${r.label})" data-tt-val="U1-SFT − U1: ${fmtDelta(dv, 1)} pts" data-tt-sub="Identical understanding weights & pre-image CoT; none significant across 11 subsets">${fmtDelta(dv, 1)}</div>`;
+    h.push('<div></div>');
+    h.push('<div class="cl">gen</div>');
+    flatConds.forEach(function (c, i) {
+      h.push('<div class="cl' + (groupStarts[i] ? ' gap' : '') + '">' + esc(c[1]) + '</div>');
+    });
+    if (hasExtra) h.push('<div class="cl gap">vs. U1</div>');
+
+    rows.forEach(function (r) {
+      var rLab = r.label.replace("VSP Maze", "Maze") + " (" + r.drawn + ")";
+      h.push('<div class="rl">' + esc(rLab) + '</div>');
+      h.push('<div class="c ref" data-tip="' + esc(r.label + " \u00b7 gen: " + r.gen.toFixed(1) + "% (" + r.drawn + "/" + r.total + " drawn)") + '">' + Math.round(r.gen) + '</div>');
+
+      flatConds.forEach(function (c, i) {
+        var pair = r.conds[c[0]] || [0, 0];
+        var v = pair[0], st = pair[1];
+        var g = groupStarts[i] ? " gap" : "";
+        var txt = fmtSigned(v, 1);
+        var bold = "";
+        if (isTm) {
+          if (st === 1) txt += "*";
+          if (st >= 2) bold = " b";
+        } else {
+          if (st) txt += "*";
         }
+        var tip = r.label + " \u00b7 " + c[1] + ": " + fmtSigned(v, 1) + " pts vs. gen";
+        h.push('<div class="c' + bold + g + '" style="' + cellStyle(v, 25) + '" data-tip="' + esc(tip) + '">' + txt + '</div>');
       });
 
-      html += `</div></div>`;
-      html += `<div class="hm-footer">${legendHTML(25, "Worse than own image (gen)", "Better than own image (gen)")}` +
-        `<div style="font-size:0.78rem;color:var(--muted)">${mkey === "ThinkMorph-7B" ? "Bold: Bonferroni-significant · * p<0.05 (paired McNemar)" : "* p<0.05 (paired McNemar, uncorrected)"}</div></div>`;
-      html += `<p class="hm-note">Paired prefix replay on items where the model drew an image (count in parentheses). Maze uses original prompt. ` +
-        (hasExtra ? "Rightmost column compares U1-SFT vs. U1 gen: both share byte-identical understanding weights and identical pre-image CoT across all 2,346 paired items—swapping the entire drawing expert produces zero significant differences across all 11 benchmarks." :
-          (mkey === "ThinkMorph-7B" ? "Only VSP Maze shows severe sensitivity across content removal, low denoising steps (2/5), input copy, mean image, and latent feedback; on other benchmarks, only 'Other Item' causes 7–11 pt drops on CV-Bench, ChartQA, and SAT." :
-            "Removing the image (skip, knockout, black, gray, noise) barely moves accuracy on any benchmark; only replacing with another item's maze distracts the model.")) + `</p>`;
+      if (hasExtra) {
+        var dv = r.diff_drawer || 0;
+        h.push('<div class="c gap" style="' + cellStyle(dv, 25) + '" data-tip="' + esc(r.label + " \u00b7 U1-SFT gen \u2212 U1 gen: " + fmtSigned(dv, 1) + " pts") + '">' + fmtSigned(dv, 1) + '</div>');
+      }
+    });
 
-      target.innerHTML = html;
-      bindTooltips(target);
-    }
-
-    tabs.forEach((t) => t.addEventListener("click", () => show(t.dataset.key)));
-    show("ThinkMorph-7B");
-  }
-
-  // Oracle Heatmap + Readability Check Table
-  function renderOracleAndReadcheck() {
-    const oEl = document.getElementById("oracle-heatmap");
-    if (oEl) {
-      const cols = `260px 54px repeat(${D.oracleCols.length - 1}, minmax(54px, 1fr))`;
-      let html = `<div class="hm-scroll"><div class="hm hm-oracle" style="grid-template-columns:${cols}">`;
-      html += `<div></div>`;
-      D.oracleCols.forEach((c, i) => {
-        html += `<div class="cl${i === 6 ? " gap" : ""}">${c}</div>`;
-      });
-      D.oracleRows.forEach((row, ri) => {
-        const sep = ri === 4 ? " sep" : "";
-        html += `<div class="rl${sep}">${row.label}</div>`;
-        const sigSet = new Set(row.sig);
-        row.vals.forEach((v, i) => {
-          const g = i === 6 ? " gap" : "";
-          if (v === null || v === undefined) {
-            html += `<div class="c na${sep}${g}">·</div>`;
-          } else if (i === 0) {
-            html += `<div class="c ref${sep}${g}" data-tt-title="${row.label}" data-tt-val="gen: ${v.toFixed(1)}%">${Math.round(v)}</div>`;
-          } else {
-            const star = sigSet.has(i) ? "*" : "";
-            html += `<div class="c${sep}${g}" style="${cellStyle(v, 40)}" data-tt-title="${row.label} · ${D.oracleCols[i]}" data-tt-val="${fmtDelta(v, 1)} pts vs. gen${star ? " (p<0.05)" : ""}">${fmtDelta(v, 1)}${star}</div>`;
-          }
-        });
-      });
-      html += `</div></div>`;
-      oEl.innerHTML = html;
-      bindTooltips(oEl);
-    }
-
-    const rEl = document.getElementById("readcheck-tbody");
-    if (rEl) {
-      rEl.innerHTML = D.readcheckRows.map((r, i) => `
-        <tr>
-          <td><strong>${r.model}</strong></td>
-          <td class="num">${r.vstar_crop}</td>
-          <td class="num">${r.jigsaw_gt}</td>
-          <td class="num">${r.jigsaw_wrong}</td>
-          <td class="num">${r.maze_none}</td>
-          <td class="num">${i === 0 ? `<strong>${r.maze_gt}</strong>` : r.maze_gt}</td>
-          <td class="num">${r.maze_wrong}</td>
-          <td class="num">${i === 0 ? `<strong>${r.copy_rate}</strong>` : r.copy_rate}</td>
-        </tr>
-      `).join("");
+    h.push('</div>');
+    hmS2.innerHTML = h.join("");
+    if (titleS2) titleS2.textContent = S2_LABELS[modelKey] || modelKey;
+    if (capS2) {
+      capS2.textContent = isTm
+        ? "Point difference vs. ThinkMorph's own generated image (gen, % in first column; drawn item count in parentheses). Bold: Bonferroni-significant; * p < 0.05 (paired McNemar); Maze uses original prompt."
+        : ("Point difference vs. " + (S2_LABELS[modelKey] || modelKey) + "'s own generated image (gen, % in first column; drawn item count in parentheses). * p < 0.05 (paired McNemar); Maze uses original prompt." +
+           (hasExtra ? " Rightmost column: U1-SFT gen \u2212 U1 gen (identical understanding weights, different drawing expert; 0 / 11 significant)." : ""));
     }
   }
+  renderStage2("ThinkMorph-7B");
+  $$("#stage2-tabs button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      $$("#stage2-tabs button").forEach(function (b) { b.classList.toggle("on", b === btn); });
+      renderStage2(btn.getAttribute("data-s2"));
+    });
+  });
 
-  // Stage 2 Mechanism: 28-layer knockout strip
-  function renderLayerStrip() {
-    const el = document.getElementById("layer-strip");
-    if (!el) return;
-    let html = "";
-    for (let i = 0; i < 28; i++) {
-      const hot = i >= 16 && i <= 20;
-      html += `<div class="lcell${hot ? " hot" : ""}" data-tt-title="Transformer Layer ${i}" data-tt-val="${hot ? "Critical Readout Window (L16–20)" : "Minimal Impact"}" data-tt-sub="${hot ? "Masking image KV drops Maze 35.8 → 24.3 (ViT-only mask: 25.3); VAE-only mask stays 34–36" : "Masking other 4-layer windows keeps Maze at 32–36"}">${i}</div>`;
-    }
-    el.innerHTML = html;
-    bindTooltips(el);
-  }
-
-  // Stage 3 Training Ablations Tabs
-  function initStage3() {
-    const tabs = document.querySelectorAll("#stage3-tabs .tab-btn");
-    const titleEl = document.getElementById("stage3-title");
-    function show(mode) {
-      tabs.forEach((t) => t.classList.toggle("active", t.dataset.key === mode));
-      const cfg = D.stage3[mode];
-      if (titleEl) titleEl.textContent = cfg.title;
-      renderHeat30("stage3-heatmap", cfg, {
-        scale: 25,
-        lw: 230,
-        lo: "Lower than reference",
-        hi: "Higher than reference",
-      });
-    }
-    tabs.forEach((t) => t.addEventListener("click", () => show(t.dataset.key)));
-    show("standard");
-  }
-
-  // Q4 SFT Diagnostic core-11 compact heatmap
-  function renderSFTCore11(targetId, rows) {
-    const el = document.getElementById(targetId);
-    if (!el) return;
-    const core11 = [
-      ["VSP_maze", "Maze"], ["BLINK_Jigsaw", "Jigsaw"], ["VisPuzzle", "VisPz"],
-      ["CV-Bench-2D", "CV2D"], ["CV-Bench-3D", "CV3D"], ["SAT_circular", "SAT"],
-      ["MMVP", "MMVP"], ["VStarBench", "V*"], ["BLINK", "BLINK"],
-      ["ChartQA_h_bar", "ChQ-H"], ["ChartQA_v_bar", "ChQ-V"],
-    ];
-    const cols = `180px repeat(11, minmax(36px, 1fr)) 52px`;
-    let html = `<div class="hm-scroll"><div class="hm hm-core11" style="grid-template-columns:${cols}">`;
-    html += `<div></div>`;
-    core11.forEach(([, n]) => { html += `<div class="cl">${n}</div>`; });
-    html += `<div class="cl gap">Avg</div>`;
-
-    rows.forEach((row) => {
-      const sep = row.sep ? " sep" : "";
-      html += `<div class="rl${sep}">${row.label}</div>`;
-      const got = [];
-      core11.forEach(([id, n]) => {
-        const v = row.vals[id];
+  /* ---------- Stage 2b: Ground-truth oracle grid & readability HTML table */
+  var hmOra = $("#hm-oracle");
+  if (hmOra && D.oracleCols && D.oracleRows) {
+    var oCols = "238px 50px " + Array(D.oracleCols.length).join("minmax(0,1fr) ");
+    var oh = ['<div class="hm hm-ora" style="grid-template-columns:' + oCols.trim() + '">', '<div></div>'];
+    D.oracleCols.forEach(function (c, i) {
+      var lbl = c.replace("Oracle GT", "True Image").replace("Wrong Path/Box", "Wrong Image").replace("BBox Full", "Full + Box");
+      oh.push('<div class="cl' + (i === 6 ? ' gap' : '') + '">' + esc(lbl) + '</div>');
+    });
+    D.oracleRows.forEach(function (r, ri) {
+      var sep = ri === 4 ? " sep" : "";
+      oh.push('<div class="rl' + sep + '">' + esc(r.label) + '</div>');
+      var sigMap = {};
+      (r.sig || []).forEach(function (idx) { sigMap[idx] = true; });
+      r.vals.forEach(function (v, i) {
+        var g = (i === 6 ? " gap" : "") + sep;
         if (v === null || v === undefined) {
-          html += `<div class="c na${sep}">·</div>`;
+          oh.push('<div class="c na' + g + '">&middot;</div>');
+        } else if (i === 0) {
+          oh.push('<div class="c ref' + g + '" data-tip="' + esc(r.label + " \u00b7 gen: " + v.toFixed(1) + "%") + '">' + Math.round(v) + '</div>');
         } else {
-          got.push(v);
-          if (row.kind === "abs") {
-            html += `<div class="c ref${sep}" data-tt-title="${n}" data-tt-val="${v.toFixed(1)}%">${Math.round(v)}</div>`;
-          } else {
-            html += `<div class="c${sep}" style="${cellStyle(v, 25)}" data-tt-title="${n}" data-tt-val="${fmtDelta(v, 1)} pts">${fmtDelta(v, 0)}</div>`;
-          }
+          var star = sigMap[i] ? "*" : "";
+          oh.push('<div class="c' + g + '" style="' + cellStyle(v, 40) + '" data-tip="' + esc(r.label + " \u00b7 " + D.oracleCols[i] + ": " + fmtSigned(v, 1) + " pts") + '">' + fmtSigned(v, 1) + star + '</div>');
         }
       });
-      const m = got.reduce((a, b) => a + b, 0) / got.length;
-      if (row.kind === "abs") {
-        html += `<div class="c ref b gap${sep}">${m.toFixed(1)}</div>`;
-      } else {
-        html += `<div class="c b gap${sep}" style="${cellStyle(m, 25)}">${fmtDelta(m, 1)}</div>`;
-      }
     });
-    html += `</div></div>`;
-    el.innerHTML = html;
-    bindTooltips(el);
+    oh.push('</div>');
+    hmOra.innerHTML = oh.join("");
   }
 
-  // Copy BibTeX button
-  function initCopy() {
-    const btn = document.getElementById("copy-bib");
-    const pre = document.getElementById("bib-code");
-    if (!btn || !pre) return;
-    btn.addEventListener("click", () => {
-      navigator.clipboard.writeText(pre.textContent.trim()).then(() => {
-        btn.textContent = "Copied!";
-        setTimeout(() => { btn.textContent = "Copy BibTeX"; }, 1800);
+  var rcBody = $("#tbl-readcheck tbody");
+  if (rcBody && D.readcheckRows) {
+    rcBody.innerHTML = D.readcheckRows.map(function (r, i) {
+      return '<tr>' +
+        '<td><b>' + esc(r.model) + '</b></td>' +
+        '<td class="up">' + esc(r.vstar_crop) + '</td>' +
+        '<td' + (r.jigsaw_gt.indexOf("+") === 0 && r.jigsaw_gt.indexOf("*") > -1 ? ' class="up"' : '') + '>' + esc(r.jigsaw_gt) + '</td>' +
+        '<td class="down">' + esc(r.jigsaw_wrong) + '</td>' +
+        '<td>' + esc(r.maze_none) + '</td>' +
+        '<td class="up">' + esc(r.maze_gt) + '</td>' +
+        '<td' + (r.maze_wrong.indexOf("*") > -1 ? ' class="down"' : '') + '>' + esc(r.maze_wrong) + '</td>' +
+        '<td>' + (i === 0 ? '<b>' + esc(r.copy_rate) + '</b>' : esc(r.copy_rate)) + '</td>' +
+        '</tr>';
+    }).join("");
+  }
+
+  /* ---------- Mechanism: 28-layer HTML strip (Layers 0..27, highlight 16..20) */
+  var layerStrip = $("#layer-strip");
+  if (layerStrip) {
+    var segs = [];
+    for (var l = 0; l < 28; l++) {
+      var hl = l >= 16 && l <= 20;
+      segs.push('<div class="layer-seg' + (hl ? ' hl' : '') + '" data-tip="' +
+        esc("Layer " + l + (hl ? ": attention knockout drops Maze from 35.8% \u2192 24.3%" : ": attention knockout leaves Maze at 32\u201336%")) +
+        '">' + (hl || l === 0 || l === 27 ? l : "") + '</div>');
+    }
+    layerStrip.innerHTML = segs.join("");
+  }
+
+  /* ---------- Stage 3: Training ablations (30 benchmarks) */
+  var hmTr = $("#hm-training"), capTr = $("#cap-training");
+  function showTraining(mode) {
+    var cfg = D.stage3[mode];
+    if (!cfg || !hmTr) return;
+    renderHeat30(hmTr, cfg.rows, { lw: 196, dagger: false });
+    if (capTr) capTr.textContent = cfg.caption;
+  }
+  showTraining("standard");
+  $$("#training-tabs button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      $$("#training-tabs button").forEach(function (b) { b.classList.toggle("on", b === btn); });
+      showTraining(btn.getAttribute("data-tr"));
+    });
+  });
+
+  /* ---------- Q4: Cross-backbone SFT (30 benchmarks) */
+  var hmSft = $("#hm-sft"), capSft = $("#cap-sft"), titleSft = $("#sft-title"), factsSft = $("#sft-facts");
+  function showSft(key) {
+    var cfg = D.sft[key];
+    if (!cfg || !hmSft) return;
+    renderHeat30(hmSft, cfg.rows, { lw: 178, dagger: false });
+    if (titleSft) titleSft.textContent = cfg.name;
+    if (capSft) capSft.textContent = cfg.caption;
+    if (factsSft) {
+      factsSft.innerHTML = (cfg.facts || []).map(function (f) {
+        return '<div class="fact-box"><div class="fk">' + esc(f[0]) + '</div><div class="fv">' + esc(f[1]) + '</div></div>';
+      }).join("");
+    }
+  }
+  showSft("showo2");
+  $$("#sft-tabs button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      $$("#sft-tabs button").forEach(function (b) { b.classList.toggle("on", b === btn); });
+      showSft(btn.getAttribute("data-sft"));
+    });
+  });
+
+  /* ---------- Hover tooltip for HTML cells */
+  var tipEl = $("#tooltip");
+  document.addEventListener("mouseover", function (e) {
+    var t = e.target.closest("[data-tip]");
+    if (!t || !tipEl) return;
+    tipEl.textContent = t.getAttribute("data-tip");
+    tipEl.classList.add("show");
+  });
+  document.addEventListener("mousemove", function (e) {
+    if (!tipEl || !tipEl.classList.contains("show")) return;
+    var x = Math.min(e.clientX + 14, window.innerWidth - 292);
+    var y = Math.max(10, e.clientY - 38);
+    tipEl.style.left = x + "px";
+    tipEl.style.top = y + "px";
+  });
+  document.addEventListener("mouseout", function (e) {
+    if (!tipEl) return;
+    var t = e.target.closest("[data-tip]");
+    if (t && !t.contains(e.relatedTarget)) tipEl.classList.remove("show");
+  });
+
+  /* ---------- Sticky nav & scroll reveal (XVReason pattern) */
+  var rev = $$(".reveal");
+  if ("IntersectionObserver" in window) {
+    var rio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (e.isIntersecting) { e.target.classList.add("in"); rio.unobserve(e.target); }
+      });
+    }, { rootMargin: "0px 0px -6% 0px" });
+    rev.forEach(function (el) { rio.observe(el); });
+  } else {
+    rev.forEach(function (el) { el.classList.add("in"); });
+  }
+
+  var nav = $("#nav"), links = $$("#nav a");
+  var targets = links.map(function (a) { return $(a.getAttribute("href")); });
+  function onScroll() {
+    if (!nav) return;
+    nav.classList.toggle("stuck", nav.getBoundingClientRect().top <= 0 && window.scrollY > 10);
+    var y = window.scrollY + 120, cur = -1;
+    targets.forEach(function (t, i) { if (t && t.offsetTop <= y) cur = i; });
+    if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 4) cur = targets.length - 1;
+    links.forEach(function (a, i) { a.classList.toggle("on", i === cur); });
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  /* ---------- Copy BibTeX */
+  var copyBtn = $("#copy-bib"), bibPre = $("#bib-code");
+  if (copyBtn && bibPre) {
+    copyBtn.addEventListener("click", function () {
+      navigator.clipboard.writeText(bibPre.innerText).then(function () {
+        copyBtn.textContent = "Copied";
+        setTimeout(function () { copyBtn.textContent = "Copy"; }, 1500);
       });
     });
   }
-
-  renderBenchmarkGrid();
-  initStage1();
-  renderStage1CategoryBars();
-  initStage2();
-  renderOracleAndReadcheck();
-  renderLayerStrip();
-  initStage3();
-  renderSFTCore11("showo2-hm", D.sftDiagnostic.showo2.rows);
-  renderSFTCore11("vilau-hm", D.sftDiagnostic.vilau.rows);
-  initCopy();
 })();
