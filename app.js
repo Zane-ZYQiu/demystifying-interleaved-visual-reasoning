@@ -7,8 +7,8 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-  /* ---------- Diverging color scale (exact formula from scripts/report/heat.py) */
-  var BLUE = [44, 92, 166], ORANGE = [191, 90, 30];
+  /* ---------- Diverging color scale harmonized with Editorial Prussian-Teal & Terracotta */
+  var BLUE = [28, 98, 130], ORANGE = [184, 75, 36];
   function cellStyle(d, scale) {
     if (d === null || d === undefined || isNaN(d)) return "";
     var a = 0.10 + 0.80 * Math.min(Math.abs(d) / scale, 1.0);
@@ -137,12 +137,13 @@
     capTm.textContent = D.stage1.tm.caption;
   }
 
-  var hmSn = $("#hm-sn"), capSn = $("#cap-sn");
+  var hmSn = $("#hm-sn"), capSn = $("#cap-sn"), snFacts = $("#sn-facts");
   function showSnModel(key) {
     var m = D.stage1[key];
     if (!m || !hmSn) return;
     renderHeat30(hmSn, m.rows, { lw: 152, dagger: false });
     capSn.textContent = m.caption;
+    if (snFacts) snFacts.style.display = key === "u1sft" ? "" : "none";
   }
   showSnModel("u1sft");
   $$("#sn-mode-tabs button").forEach(function (btn) {
@@ -365,7 +366,7 @@
     rev.forEach(function (el) { el.classList.add("in"); });
   }
 
-  var nav = $("#nav"), links = $$("#nav a");
+  var nav = $("#nav"), links = $$("#nav .nav-links a");
   var targets = links.map(function (a) { return $(a.getAttribute("href")); });
   function onScroll() {
     if (!nav) return;
