@@ -442,8 +442,8 @@
             <tr>
               <td><code>T2 text</code></td>
               <td>Official pure-text CoT recipe (<code>full_text_only_thought</code>)</td>
-              <td>Removed completely (evaluated in <code>direct</code> only)</td>
-              <td>Official text-only SFT upper bound for <code>direct</code></td>
+              <td>Removed completely; answers with text-only reasoning</td>
+              <td>ThinkMorph&rsquo;s own text-only recipe</td>
             </tr>
             <tr>
               <td><code>T5 answer</code></td>
@@ -503,6 +503,7 @@
       <div class="tk-label">Takeaway</div>
       <ul>
         <li><b>Most of what interleaved training teaches does not need the drawings.</b> Removing, blacking out, averaging or only reading the thinking images costs 1&ndash;3 points on the 30-benchmark mean, almost all on visual simulation.</li>
+        <li><b>ThinkMorph&rsquo;s own text-only recipe (T2) loses 2.8 points,</b> the same as removing the images; the gap is largest on the maze (&minus;23) and ChartQA.</li>
         <li><b>Answer-only training loses 7.9 points overall</b> but is not worse on the maze, and reaches 98.8 on VisPuzzle without memorising test items.</li>
         <li><b>Maze scores swing by up to 25 points between identical trainings,</b> so maze differences between variants should be read with care; differences elsewhere are reliable.</li>
       </ul>
