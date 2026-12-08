@@ -134,7 +134,7 @@
   var hmTm = $("#hm-tm"), capTm = $("#cap-tm");
   if (hmTm && D.stage1.tm) {
     renderHeat30(hmTm, D.stage1.tm.rows, { lw: 152, dagger: true });
-    capTm.textContent = D.stage1.tm.caption;
+    if (capTm) capTm.textContent = D.stage1.tm.caption;
   }
 
   var hmSn = $("#hm-sn"), capSn = $("#cap-sn"), snFacts = $("#sn-facts");
@@ -142,7 +142,7 @@
     var m = D.stage1[key];
     if (!m || !hmSn) return;
     renderHeat30(hmSn, m.rows, { lw: 152, dagger: false });
-    capSn.textContent = m.caption;
+    if (capSn) capSn.textContent = m.caption;
     if (snFacts) snFacts.style.display = key === "u1sft" ? "" : "none";
   }
   showSnModel("u1sft");
